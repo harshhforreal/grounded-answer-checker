@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Check answer claims against a reference text.">
+  <title>Grounded Answer Checker</title>
+  <link rel="stylesheet" href="fonts.css">
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #20231f;
+      --muted: #62675f;
+      --line: #d8dbd3;
+      --paper: #f5f6f1;
+      --surface: #fff;
+      --green: #236640;
+      --amber: #855b16;
+      --red: #963c31;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 16px/1.5 "Public Sans", system-ui, sans-serif;
+    }
+    main { width: min(1080px, calc(100% - 40px)); margin: 52px auto; }
+    header { max-width: 700px; margin-bottom: 30px; }
+    h1 { margin: 0 0 8px; font-size: clamp(2rem, 4vw, 3rem); line-height: 1.08; font-weight: 630; }
+    header p { margin: 0; color: var(--muted); font-size: 1.08rem; }
+    .inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .field { display: flex; flex-direction: column; gap: 8px; }
+    label { font-weight: 600; }
+    .hint { color: var(--muted); font-size: .9rem; }
+    textarea {
+      width: 100%;
+      min-height: 190px;
+      resize: vertical;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 14px;
+      color: var(--ink);
+      background: var(--surface);
+      font: inherit;
+    }
+    textarea:focus-visible, button:focus-visible {
+      outline: 3px solid #557e64;
+      outline-offset: 2px;
+    }
+    .actions { display: flex; align-items: center; gap: 14px; margin: 18px 0 34px; }
+    button {
+      border: 0;
+      border-radius: 5px;
+      padding: 11px 18px;
+      color: white;
+      background: #244c35;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #183b28; }
+    #summary { color: var(--muted); }
+    h2 { margin: 0 0 12px; font-size: 1.25rem; }
+    #results { display: grid; gap: 10px; }
+    .result {
+      display: grid;
+      grid-template-columns: 130px 1fr;
+      gap: 8px 16px;
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--surface);
+    }
+    .verdict { font-weight: 700; }
+    .SUPPORTED { color: var(--green); }
+    .PARTIAL { color: var(--amber); }
+    .UNSUPPORTED { color: var(--red); }
+    .claim { margin: 0; }
+    .note { margin: 30px 0 0; color: var(--muted); font-size: .9rem; }
+    @media (max-width: 680px) {
+      main { width: min(100% - 28px, 560px); margin: 30px auto; }
+      .inputs { grid-template-columns: 1fr; }
+      textarea { min-height: 145px; }
+      .result { grid-template-columns: 1fr; gap: 4px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Grounded Answer Checker</h1>
+      <p>Check each sentence in an answer against a reference text.</p>
+    </header>
+
+    <form id="checker">
+      <div class="inputs">
+        <div class="field">
+          <label for="reference">Reference text</label>
+          <span class="hint">The source the answer should rely on.</span>
+          <textarea id="reference" required>Returns are accepted within 30 days of purchase. Refunds go to the original payment method.</textarea>
+        </div>
+        <div class="field">
+          <label for="answer">Answer to check</label>
+          <span class="hint">One or more sentences from an AI response.</span>
+          <textarea id="answer" required>Returns are accepted within 30 days of purchase. Shipping is always free.</textarea>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="submit">Check answer</button>
+        <span id="summary" aria-live="polite"></span>
+      </div>
+    </form>
+
+    <section aria-labelledby="results-title">
+      <h2 id="results-title">Claim results</h2>
+      <div id="results" aria-live="polite"></div>
+    </section>
+    <p class="note">This demo matches words. It can miss paraphrases and does not understand negation.</p>
+  </main>
+
+  <script>
+    const stopWords = new Set([
+      "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
+      "in", "is", "of", "on", "or", "the", "to", "with"
+    ]);
+
+    function splitClaims(text) {
+      return text.split(/[.!?]+/).map(part => part.trim()).filter(Boolean);
+    }
+
+    function getWords(text) {
+      return new Set(
+        text.toLowerCase().match(/[a-z0-9]+/g)?.filter(word => !stopWords.has(word)) || []
+      );
+    }
+
+    function checkAnswer(reference, answer) {
+      const sourceWords = getWords(reference);
+      return splitClaims(answer).map(claim => {
+        const words = getWords(claim);
+        const matched = [...words].filter(word => sourceWords.has(word));
+        let verdict = "UNSUPPORTED";
+        if (words.size > 0 && matched.length === words.size) verdict = "SUPPORTED";
+        else if (matched.length > 0) verdict = "PARTIAL";
+        return { claim, verdict };
+      });
+    }
+
+    function renderResults() {
+      const reference = document.querySelector("#reference").value;
+      const answer = document.querySelector("#answer").value;
+      const results = checkAnswer(reference, answer);
+      const list = document.querySelector("#results");
+      list.replaceChildren();
+
+      for (const item of results) {
+        const row = document.createElement("article");
+        row.className = "result";
+        const label = document.createElement("span");
+        label.className = "verdict " + item.verdict;
+        label.textContent = item.verdict;
+        const claim = document.createElement("p");
+        claim.className = "claim";
+        claim.textContent = item.claim;
+        row.append(label, claim);
+        list.append(row);
+      }
+      document.querySelector("#summary").textContent =
+        results.length + (results.length === 1 ? " sentence checked" : " sentences checked");
+    }
+
+    document.querySelector("#checker").addEventListener("submit", event => {
+      event.preventDefault();
+      renderResults();
+    });
+    renderResults();
+  </script>
+</body>
+</html>
